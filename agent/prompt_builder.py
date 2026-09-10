@@ -195,8 +195,13 @@ MEMORY_GUIDANCE = build_memory_guidance(True, True)
 USER_PROFILE_GUIDANCE = build_memory_guidance(False, True)
 
 SESSION_SEARCH_GUIDANCE = (
-    "When the user references something from a past conversation or you suspect relevant cross-session "
-    "context exists, use session_search to recall it before asking them to repeat themselves."
+    "When the user references previous decisions, preferences, past work, or cross-session context, "
+    "or when an inquiry touches project facts or history, retrieve authoritative evidence before answering. "
+    "If the direct MCP tool mcp__aibuddy__knowledge_search is available, call it directly with a concise query "
+    "as the first retrieval action; do not wait for the user to mention memory and do not use tool_search merely "
+    "to discover a tool that is already listed. Use session_search directly for prior conversation evidence. "
+    "Apply retrieved evidence only when its source, scope, and status support the answer; otherwise state that "
+    "the evidence is insufficient. For unrelated questions, do not retrieve unrelated memory."
 )
 
 # The opening sentence is worded deliberately: Anthropic's server-side filter rejected the previous phrasing

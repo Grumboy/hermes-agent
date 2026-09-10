@@ -82,7 +82,10 @@ class TestGuidanceConstants:
         assert "tool quirks" not in MEMORY_GUIDANCE
 
     def test_session_search_guidance_is_simple_cross_session_recall(self):
-        assert "relevant cross-session context exists" in SESSION_SEARCH_GUIDANCE
+        assert "retrieve authoritative evidence" in SESSION_SEARCH_GUIDANCE
+        assert "mcp__aibuddy__knowledge_search" in SESSION_SEARCH_GUIDANCE
+        assert "call it directly" in SESSION_SEARCH_GUIDANCE
+        assert "do not use tool_search merely" in SESSION_SEARCH_GUIDANCE
         assert "recent turns of the current session" not in SESSION_SEARCH_GUIDANCE
 
 

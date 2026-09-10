@@ -118,6 +118,10 @@ def _core_tool_names() -> frozenset[str]:
 # Session-gated GUI toolsets: off ``_HERMES_CORE_TOOLS`` so non-GUI clients never pay
 # their schema; once enabled they stay direct unless the deferral list names them.
 _DIRECT_SURFACE_TOOLSETS = frozenset({"desktop_ui", "project"})
+# Retrieval providers that answer cross-session questions stay visible by default. They
+# remain explicitly deferrable through tools.tool_search.defer, but hiding the only
+# authoritative memory path behind a discovery round makes neutral fresh sessions
+# fall back to episodic recall or invent a route.
 
 # Event-triggered core tools deferred BY DEFAULT (a catalog stub suffices); the ``defer``
 # config replaces this wholesale ([] = everything eager). POST-rename names. ``clarify``
@@ -138,13 +142,14 @@ def is_deferrable_tool_name(name: str, defer_tools: Optional[frozenset] = None) 
     plugin tool). Bridge names never defer."""
     if name in BRIDGE_TOOL_NAMES:
         return False
-    if defer_tools is not None and name in defer_tools:
-        return True
+    if defer_tools is not None:
+        return name in defer_tools
     if name in _core_tool_names():
         return False
     toolset = _registry_toolset(name)  # None (unregistered/malformed) never defers
-    return toolset is not None and (
-        toolset.startswith("mcp-") or toolset not in _DIRECT_SURFACE_TOOLSETS)
+    if toolset is not None and toolset.startswith("mcp-"):
+        return False
+    return toolset is not None and toolset not in _DIRECT_SURFACE_TOOLSETS
 
 
 def _tool_def_names(tool_defs: Iterable[Dict[str, Any]]) -> Iterable[str]:
