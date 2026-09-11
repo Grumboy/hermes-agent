@@ -100,6 +100,15 @@ def _apply_write_gate(action: str, target: str, content: Optional[str], old_text
                       operations: Optional[List[Dict[str, Any]]] = None) -> Optional[str]:
     """Gate one mutating op, or (``operations`` set) a whole batch as a single unit."""
     label = "user profile" if target == "user" else "memory"
+    # Background review may classify candidate facts, but it is never allowed to
+    # mutate the operator profile. USER.md requires explicit foreground intent.
+    try:
+        from tools.write_approval import current_origin
+        if target == "user" and current_origin() == "background_review":
+            return json.dumps({"success": False, "done": True, "error":
+                               "Background review cannot write USER.md; require an explicit foreground operator preference."})
+    except Exception:
+        pass
     if operations is not None:
         return _gate_or_stage(f"apply {len(operations)} op(s) to {label}",
                               "\n".join(_batch_op_line(op) for op in operations),

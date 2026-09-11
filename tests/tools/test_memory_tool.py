@@ -108,6 +108,21 @@ def store(tmp_path, monkeypatch):
 
 
 class TestMemoryStoreAdd:
+    def test_background_review_cannot_write_user_profile(self, tmp_path, monkeypatch):
+        from tools.skill_provenance import BACKGROUND_REVIEW, reset_current_write_origin, set_current_write_origin
+        from tools.memory_tool import memory_tool
+        monkeypatch.setattr("tools.memory_tool.get_memory_dir", lambda: tmp_path)
+        store = MemoryStore(memory_char_limit=500, user_char_limit=300)
+        store.load_from_disk()
+        token = set_current_write_origin(BACKGROUND_REVIEW)
+        try:
+            result = json.loads(memory_tool(action="add", target="user", content="Project architecture fact", store=store))
+        finally:
+            reset_current_write_origin(token)
+        assert result["success"] is False
+        assert "cannot write USER.md" in result["error"]
+        assert not (tmp_path / "USER.md").exists() or "Project architecture fact" not in (tmp_path / "USER.md").read_text()
+
     def test_add_entry(self, store):
         result = store.add("memory", "Python 3.12 project")
         assert result["success"] is True
