@@ -2222,7 +2222,9 @@ def invoke_tool(agent, function_name: str, function_args: dict, effective_task_i
     inline_executor = resolve_invoke_tool_executor(agent, function_name)
     if inline_executor is not None:
         inline_ctx = InlineToolContext(
-            effective_task_id=effective_task_id, tool_call_id=tool_call_id, messages=messages
+            effective_task_id=effective_task_id, tool_call_id=tool_call_id, messages=messages,
+            original_user_text=getattr(agent, "_current_original_user_message", None),
+            user_platform_message_id=getattr(agent, "_current_user_platform_message_id", None),
         )
 
         def _execute(next_args: dict) -> Any:

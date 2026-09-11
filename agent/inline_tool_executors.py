@@ -10,6 +10,7 @@ lazily at call time so ``patch("tools.x.y")`` in tests keeps working.
 from __future__ import annotations
 
 import json
+import hashlib
 from dataclasses import dataclass
 from importlib import import_module
 from typing import Any, Callable, Dict, Optional, Tuple
@@ -65,6 +66,8 @@ class InlineToolContext:
     effective_task_id: str
     tool_call_id: Optional[str] = None
     messages: Optional[list] = None
+    original_user_text: Any = None
+    user_platform_message_id: Optional[str] = None
 
 
 InlineToolExecutor = Callable[[Any, dict, InlineToolContext], Any]
@@ -118,6 +121,13 @@ def _memory(agent, args: dict, ctx: InlineToolContext) -> Any:
             ("old_text", "old_text"), ("operations", "operations"),
         ),
         store=agent._memory_store,
+        _provenance={
+            "origin": "foreground",
+            "session_id": getattr(agent, "session_id", "") or "",
+            "platform_message_id": ctx.user_platform_message_id or "",
+            "source_text": ctx.original_user_text,
+            "content_hash": hashlib.sha256((ctx.original_user_text or "").encode("utf-8")).hexdigest(),
+        },
     )
     # Mirror built-in memory writes to external providers; gating lives in
     # MemoryManager.notify_memory_tool_write.

@@ -82,6 +82,7 @@ class MemoryStore:
         self.memory_enabled, self.user_profile_enabled = memory_enabled, user_profile_enabled
         self._system_prompt_snapshot: Dict[str, str] = {"memory": "", "user": ""}
         self._consolidation_failures = 0  # per turn; reset by reset_consolidation_failures()
+        self._learning_provenance: Optional[Dict[str, Any]] = None
 
     # Per-turn counter of failed at-capacity consolidation attempts; reset at each turn boundary by
     # reset_consolidation_failures() (#42405).
@@ -206,9 +207,26 @@ class MemoryStore:
             result = mutate(self._entries_for(target), self._char_limit(target))
             if isinstance(result, dict):
                 return result
-            self._set_entries(target, result[0])
             path.parent.mkdir(parents=True, exist_ok=True)
-            self._write_file(path, result[0])
+            new_entries = result[0]
+            before_entries = self._entries_for(target)
+            before_raw = ENTRY_DELIMITER.join(before_entries)
+            snapshot = None
+            if target == "user" and self._learning_provenance:
+                from tools.user_learning_gate import before_mutation, audit
+                snapshot = before_mutation(path, before_raw, self._learning_provenance,
+                                           self._learning_provenance.get("classification", "accepted"))
+            try:
+                self._write_file(path, new_entries)
+            except Exception as exc:
+                self._set_entries(target, before_entries)
+                return _error(f"Failed to write memory file {path}: {exc}")
+            if snapshot is not None:
+                from tools.user_learning_gate import audit
+                learning_provenance = self._learning_provenance or {}
+                audit(before_raw, ENTRY_DELIMITER.join(new_entries), learning_provenance,
+                      learning_provenance.get("classification", "accepted"), snapshot)
+            self._set_entries(target, new_entries)
             return self._success_response(target, result[1])
 
     def add(self, target: str, content: str) -> Dict[str, Any]:

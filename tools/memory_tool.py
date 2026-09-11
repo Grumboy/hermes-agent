@@ -137,7 +137,7 @@ def _validate_single_op(store, action, target, content, old_text) -> Optional[st
 
 def memory_tool(action: str = None, target: str = "memory", content: str = None, old_text: str = None,
                 new_text: str = None, operations: Optional[List[Dict[str, Any]]] = None,
-                store: Optional[MemoryStore] = None) -> str:
+                store: Optional[MemoryStore] = None, _provenance: Optional[Dict[str, Any]] = None) -> str:
     """Tool entry point; returns a JSON string. Single op (action + content/old_text)
     or batch (``operations``, atomic against the final budget). ``new_text``
     aliases ``content`` — callers mirror ``old_text`` with it (patch-tool shape)."""
@@ -145,11 +145,31 @@ def memory_tool(action: str = None, target: str = "memory", content: str = None,
         return tool_error("Memory is not available. It may be disabled in config or this environment.", success=False)
     if content is None and new_text is not None:
         content = new_text
+    store_provenance = _provenance
     # Strict providers send JSON null for optional fields; treat as omitted.
     target = "memory" if target is None else target
     target_error = _memory_target_error(store, target)
     if target_error is not None:
         return json.dumps(target_error)
+    # Automatic profile learning is stricter than ordinary explicit memory-tool edits.
+    # The inline executor supplies this private provenance only for the actual user turn.
+    if target == "user" and _provenance is not None:
+        from tools.write_approval import current_origin
+        if current_origin() == "background_review":
+            return json.dumps({"success": False, "done": True, "error":
+                               "Background review cannot write USER.md; require an explicit foreground operator preference."})
+        from tools.user_learning_gate import evaluate
+        candidate = content if operations is None else "\n".join(_batch_op_line(op) for op in operations or [])
+        raw_existing = list(store.user_entries)
+        decision = evaluate(candidate, _provenance, raw_existing, store.user_char_limit)
+        if decision.get("duplicate"):
+            return json.dumps({"success": True, "done": True, "target": "user", "message": "Entry already exists (no duplicate added)."})
+        if not decision.get("allow"):
+            return json.dumps({"success": False, "staged": bool(decision.get("overflow") or decision.get("reason") == "contradiction or ambiguous replacement"),
+                               "error": decision.get("reason", "USER.md promotion rejected"),
+                               "classification": decision.get("classification", "rejected")}, ensure_ascii=False)
+        store_provenance = dict(_provenance, classification=decision.get("classification", "accepted"))
+    store._learning_provenance = store_provenance if target == "user" else None
     if operations:
         if not isinstance(operations, list):
             return tool_error("operations must be a list of {action, content?, old_text?} objects.", success=False)
