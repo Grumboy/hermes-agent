@@ -142,14 +142,20 @@ def is_deferrable_tool_name(name: str, defer_tools: Optional[frozenset] = None) 
     plugin tool). Bridge names never defer."""
     if name in BRIDGE_TOOL_NAMES:
         return False
-    if defer_tools is not None:
-        return name in defer_tools
+    # AI Buddy is the configured authoritative cross-session retrieval path. Keep
+    # only its MCP tools ambient; other MCP servers remain deferred to avoid
+    # reintroducing tool-schema bloat.
+    if name.startswith("mcp__aibuddy__"):
+        return False
+    if defer_tools is not None and name in defer_tools:
+        return True
+    if defer_tools is not None and defer_tools != _DEFAULT_DEFERRED_TOOLS:
+        return False
     if name in _core_tool_names():
         return False
     toolset = _registry_toolset(name)  # None (unregistered/malformed) never defers
-    if toolset is not None and toolset.startswith("mcp-"):
-        return False
-    return toolset is not None and toolset not in _DIRECT_SURFACE_TOOLSETS
+    return toolset is not None and (
+        toolset.startswith("mcp-") or toolset not in _DIRECT_SURFACE_TOOLSETS)
 
 
 def _tool_def_names(tool_defs: Iterable[Dict[str, Any]]) -> Iterable[str]:
