@@ -30,11 +30,21 @@ def _num(value: Any, default: int = 0) -> int:
 def _str_or_none(value: Any) -> Optional[str]:
     return value if isinstance(value, str) else None
 
+def _native_child_identity(child: Any, task_index: int) -> Dict[str, Any]:
+    """Runtime-owned child identities persisted with async results."""
+    return {
+        "task_index": task_index,
+        "delegation_id": _str_or_none(getattr(child, "_delegation_id", None)),
+        "subagent_id": _str_or_none(getattr(child, "_subagent_id", None)),
+        "child_session_id": _str_or_none(getattr(child, "session_id", None)),
+        "parent_session_id": _str_or_none(getattr(child, "_parent_session_id", None)),
+    }
+
 def _fabricated_entry(idx: int, status: str, error: str, child: Any, duration: float = 0) -> Dict[str, Any]:
     """Result entry for a child that raised, never finished, or was abandoned."""
     return {
         "task_index": idx, "status": status, "summary": None, "error": error, "api_calls": 0,
-        "duration_seconds": duration, "_child_role": getattr(child, "_delegate_role", None),
+        "duration_seconds": duration, "native_identity": _native_child_identity(child, idx), "_child_role": getattr(child, "_delegate_role", None),
     }
 
 def _append_missed_steer(entry: Dict[str, Any], late_steer: Optional[str]) -> None:
@@ -502,6 +512,7 @@ def _build_result_entry(
             "output": _num(getattr(child, "session_completion_tokens", 0)),
         },
         "tool_trace": _build_tool_trace(result.get("messages") or []),
+        "native_identity": _native_child_identity(child, task_index),
         # Captured before the finally block calls child.close() so the parent thread can fire subagent_stop with the
         # correct role; stripped before the dict is serialised back to the model (as is _child_cost_usd, folded into
         # the parent's session cost by the aggregator).
@@ -711,6 +722,7 @@ class _ChildRun:
             "timeout_seconds": child_timeout if is_timeout else None,
             "timed_out_after_seconds": duration if is_timeout else None,
             "timeout_phase": "before_first_llm_call" if before_first_call else "after_llm_calls" if is_timeout else None,
+            "native_identity": _native_child_identity(child, task_index),
             "_child_role": getattr(child, "_delegate_role", None),
             "diagnostic_path": diagnostic_path,
         }
