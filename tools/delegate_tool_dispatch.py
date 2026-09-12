@@ -45,6 +45,7 @@ class _Batch:
     origin_owner_session_record: Any
     origin_session_history_delivery: bool
     overall_start: float
+    dispatch: Optional[Dict[str, Any]] = None
     # Set on per-group units carved out by ``_dispatch_background``; None for the whole batch / ungrouped units.
     group: Optional[str] = None
     unit_id: Optional[str] = None  # the async registry id this unit runs under (``<call_id>-k`` for split calls)
@@ -367,7 +368,10 @@ def _dispatch_unit(unit: _Batch, unit_id: Optional[str], slot_key: Optional[str]
         # Call-wide goals: completion formatting indexes them by task_index.
         goals=[t["goal"] for t in unit.task_list], context=unit.context,
         toolsets=None,  # metadata for the completion block only; subagents inherit the parent's toolsets
-        role=unit.top_role, model=unit.creds["model"],
+        role=(unit.dispatch or {}).get("role", unit.top_role), model=(unit.dispatch or {}).get("model", unit.creds["model"]),
+        orchestra_stage=(unit.dispatch or {}).get("orchestra_stage"),
+        mode=(unit.dispatch or {}).get("mode"),
+        dispatch_policy=(unit.dispatch or {}).get("dispatch_policy"),
         runner=lambda: _execute_and_aggregate(unit, honor_parent_interrupt=False),
         interrupt_fn=_interrupt, delegation_id=unit_id, slot_key=slot_key,
         task_indexes=[i for (i, _, _) in unit.children] if len(unit.children) < len(unit.task_list) else None,

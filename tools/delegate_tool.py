@@ -412,6 +412,7 @@ def delegate_task(
     max_iterations: Optional[int] = None, role: Optional[str] = None, background: Optional[bool] = None,
     output_schema: Optional[Dict[str, Any]] = None, action: Optional[str] = None, subagent_id: Optional[str] = None,
     message: Optional[str] = None, parent_agent=None, credentials_cfg: Optional[Dict[str, Any]] = None,
+    dispatch: Optional[Dict[str, Any]] = None,
 ) -> str:
     """Spawn child agents (single ``goal`` or ``tasks=[...]`` batch) or control running ones. ``action``
     list/steer/stop run synchronously and bypass the pause gate, depth limit and async dispatch. ``role`` is legacy
@@ -489,9 +490,11 @@ def delegate_task(
     )
     if err:
         return tool_error(err)
+    if dispatch is not None and (not isinstance(dispatch, dict) or any(key not in dispatch for key in ("orchestra_stage", "mode", "dispatch_policy"))):
+        return tool_error("delegate_task dispatch metadata is invalid")
     batch = _Batch(
         task_list, children, parent_agent, creds, context, top_role, max_children,
-        live_deleg_id, live_writers, live_paths, *origin, overall_start,
+        live_deleg_id, live_writers, live_paths, *origin, overall_start, dispatch=dispatch,
     )
     return _run_batch(batch, background)
 

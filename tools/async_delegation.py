@@ -75,6 +75,23 @@ _STALL_META_KEYS = ("stalled_after_quiet_seconds", "stall_threshold_seconds", "s
 # Private stall bookkeeping on the record -> public field in list_async_delegations().
 _STALL_FIELD_MAP = (("_stall_quiet_seconds", "stalled_after_quiet_seconds"),
                     ("_stall_threshold_seconds", "stall_threshold_seconds"), ("_stall_in_tool", "stall_in_tool"))
+CHILD_OUTPUT_ENVELOPE_VERSION = "hermes.delegate_task.child_output/v1"
+
+
+def _bounded_dispatch_policy(policy: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Store bounded, declarative policy before a child is scheduled."""
+    if not policy:
+        return {}
+    if not isinstance(policy, dict):
+        raise ValueError("dispatch_policy must be an object")
+    allowed = policy.get("allowed_tools", [])
+    if not isinstance(allowed, list) or any(not isinstance(tool, str) or not tool for tool in allowed):
+        raise ValueError("dispatch_policy.allowed_tools must be a list of non-empty strings")
+    result = {key: policy[key] for key in ("mode", "review_only", "read_only") if key in policy}
+    if any(not isinstance(value, (str, bool)) for value in result.values()):
+        raise ValueError("dispatch_policy mode and review flags must be scalar")
+    result["allowed_tools"] = list(dict.fromkeys(allowed))[:64]
+    return result
 
 
 # ── Durable ledger (state.db / async_delegations) ───────────────────────────
@@ -168,7 +185,7 @@ def _persist_dispatch(record: Dict[str, Any]) -> None:
         owner_started_at = None
     task_payload = {
         key: record.get(key)
-        for key in ("goal", "goals", "context", "toolsets", "role", "model", "is_batch", "task_indexes", *_ROUTING_KEYS)
+        for key in ("goal", "goals", "context", "toolsets", "role", "model", "orchestra_stage", "mode", "dispatch_policy", "is_batch", "task_indexes", *_ROUTING_KEYS)
         if key in record}
     with _DB_LOCK, _transaction() as conn:
         conn.execute("""INSERT OR REPLACE INTO async_delegations
@@ -448,14 +465,14 @@ def _event_delivery(fn, evt: Dict[str, Any], claim_id: str) -> None:
 
 def get_durable_delegation(delegation_id: str) -> Optional[Dict[str, Any]]:
     with _DB_LOCK, _transaction() as conn:
-        row = conn.execute("""SELECT origin_session, state, dispatched_at, completed_at,
-                      result_json, delivery_state, delivery_attempts,
-                      origin_session_id
-               FROM async_delegations WHERE delegation_id=?""", (delegation_id,)).fetchone()
+        row = conn.execute("""SELECT origin_session, parent_session_id, state, dispatched_at, completed_at,
+                       result_json, delivery_state, delivery_attempts, task_json,
+                       origin_session_id
+                FROM async_delegations WHERE delegation_id=?""", (delegation_id,)).fetchone()
     return None if row is None else {
-        "delegation_id": delegation_id, "origin_session": row[0], "state": row[1], "dispatched_at": row[2],
-        "completed_at": row[3], "result": json.loads(row[4]) if row[4] else None, "delivery_state": row[5],
-        "delivery_attempts": row[6], "origin_session_id": row[7] or ""}
+        "delegation_id": delegation_id, "origin_session": row[0], "parent_session_id": row[1], "state": row[2], "dispatched_at": row[3],
+        "completed_at": row[4], "result": json.loads(row[5]) if row[5] else None, "delivery_state": row[6],
+        "delivery_attempts": row[7], "dispatch": json.loads(row[8]) if row[8] else {}, "origin_session_id": row[9] or ""}
 
 
 # ── In-memory registry queries ──────────────────────────────────────────────
@@ -553,7 +570,7 @@ def _batch_status(combined: Dict[str, Any]) -> str:
 
 def _dispatch(
     *, delegation_id: str, goal: str, goals: Optional[List[str]], context: Optional[str],
-    toolsets: Optional[List[str]], role: str, model: Optional[str], session_key: str,
+    toolsets: Optional[List[str]], role: str, model: Optional[str], orchestra_stage: Optional[str], mode: Optional[str], dispatch_policy: Optional[Dict[str, Any]], session_key: str,
     parent_session_id: Optional[str], runner: Callable[[], Dict[str, Any]], origin_ui_session_id: str,
     origin_session_id: str, interrupt_fn: Optional[Callable[[], None]], max_async_children: int,
     progress_fn: Optional[Callable[[], tuple]], capacity_error: str, slot_key: Optional[str] = None,
@@ -572,7 +589,8 @@ def _dispatch(
     dispatched_at = time.time()
     record: Dict[str, Any] = {
         "delegation_id": delegation_id, "goal": goal, **({"goals": list(goals)} if is_batch else {}),
-        "context": context, "toolsets": list(toolsets) if toolsets else None, "role": role, "model": model,
+        "context": context, "toolsets": list(toolsets) if toolsets else None, "role": role, "model": model, "orchestra_stage": orchestra_stage,
+        "mode": mode, "dispatch_policy": _bounded_dispatch_policy(dispatch_policy),
         "session_key": session_key, "origin_ui_session_id": origin_ui_session_id,
         "origin_session_id": origin_session_id, "parent_session_id": parent_session_id,
         **_capture_routing_origin(),
@@ -626,7 +644,7 @@ def _dispatch(
 
 
 def dispatch_async_delegation(
-    *, goal: str, context: Optional[str], toolsets: Optional[List[str]], role: str, model: Optional[str],
+    *, goal: str, context: Optional[str], toolsets: Optional[List[str]], role: str, model: Optional[str], orchestra_stage: Optional[str] = None,
     session_key: str, parent_session_id: Optional[str] = None, runner: Callable[[], Dict[str, Any]],
     origin_ui_session_id: str = "", origin_session_id: str = "", interrupt_fn: Optional[Callable[[], None]] = None,
     max_async_children: int = _DEFAULT_MAX_ASYNC_CHILDREN, progress_fn: Optional[Callable[[], tuple]] = None,
@@ -639,7 +657,7 @@ def dispatch_async_delegation(
     delegation_id = _new_delegation_id()
     handle = _dispatch(
         delegation_id=delegation_id, goal=goal, goals=None, context=context,
-        toolsets=toolsets, role=role, model=model, session_key=session_key,
+        toolsets=toolsets, role=role, model=model, orchestra_stage=orchestra_stage, mode=None, dispatch_policy=None, session_key=session_key,
         parent_session_id=parent_session_id, runner=runner,
         origin_ui_session_id=origin_ui_session_id, origin_session_id=origin_session_id,
         interrupt_fn=interrupt_fn, max_async_children=max_async_children, progress_fn=progress_fn,
@@ -654,7 +672,7 @@ def dispatch_async_delegation(
 
 
 def dispatch_async_delegation_batch(
-    *, goals: List[str], context: Optional[str], toolsets: Optional[List[str]], role: str, model: Optional[str],
+    *, goals: List[str], context: Optional[str], toolsets: Optional[List[str]], role: str, model: Optional[str], orchestra_stage: Optional[str] = None, mode: Optional[str] = None, dispatch_policy: Optional[Dict[str, Any]] = None,
     session_key: str, parent_session_id: Optional[str] = None, runner: Callable[[], Dict[str, Any]],
     origin_ui_session_id: str = "", origin_session_id: str = "", interrupt_fn: Optional[Callable[[], None]] = None,
     max_async_children: int = _DEFAULT_MAX_ASYNC_CHILDREN, delegation_id: Optional[str] = None,
@@ -673,7 +691,7 @@ def dispatch_async_delegation_batch(
     combined_goal = unit_goals[0] if n == 1 else f"{n} parallel subagents: " + "; ".join(g[:40] for g in unit_goals)
     handle = _dispatch(
         delegation_id=delegation_id, goal=combined_goal, goals=goals, context=context,
-        toolsets=toolsets, role=role, model=model, session_key=session_key,
+        toolsets=toolsets, role=role, model=model, orchestra_stage=orchestra_stage, mode=mode, dispatch_policy=dispatch_policy, session_key=session_key,
         parent_session_id=parent_session_id, runner=runner,
         origin_ui_session_id=origin_ui_session_id, origin_session_id=origin_session_id,
         interrupt_fn=interrupt_fn, max_async_children=max_async_children, progress_fn=progress_fn, slot_key=slot_key,
@@ -726,12 +744,42 @@ def _push_completion_event(record: Dict[str, Any], result: Dict[str, Any], statu
         return
     dispatched_at = record.get("dispatched_at") or time.time()
     completed_at = record.get("completed_at") or time.time()
+    durable_result = result
     if is_batch:
+        results = []
+        for entry in result.get("results") or []:
+            if not isinstance(entry, dict):
+                continue
+            task_index = entry.get("task_index")
+            child_payload = {key: value for key, value in entry.items() if key not in {"native_identity", "task_index"}}
+            summary = entry.get("summary")
+            if isinstance(summary, str):
+                try:
+                    structured = json.loads(summary)
+                except (TypeError, ValueError):
+                    structured = None
+                if isinstance(structured, dict):
+                    # This is child/model output. It is deliberately contained
+                    # in the versioned envelope and can never override identity.
+                    child_payload.update(structured)
+            results.append({
+                "task_index": task_index,
+                "native_identity": entry.get("native_identity"),
+                "child_output": {
+                    "schema_version": CHILD_OUTPUT_ENVELOPE_VERSION,
+                    "delegation_id": record.get("delegation_id"), "task_index": task_index,
+                    "status": entry.get("status"),
+                    "payload": child_payload,
+                },
+            })
         payload = {
+            # Keep the completion event byte-compatible for existing consumers.
+            # The durable record alone carries the versioned child envelope.
             "is_batch": True, "results": result.get("results") or [],
             "live_transcripts": result.get("live_transcripts"), "error": result.get("error"),
             "total_duration_seconds": result.get("total_duration_seconds"),
             **({"group": result["group"]} if result.get("group") is not None else {})}
+        durable_result = {**result, "results": results}
     else:
         payload = {
             "summary": result.get("summary"), "error": result.get("error"), "api_calls": result.get("api_calls", 0),
@@ -750,7 +798,7 @@ def _push_completion_event(record: Dict[str, Any], result: Dict[str, Any], statu
         **({} if is_batch else {"exit_reason": result.get("exit_reason")}),
         **{k: record[k] for k in _ROUTING_KEYS if record.get(k)},
         **{k: result[k] for k in _STALL_META_KEYS if k in result}}
-    _persist_completion(evt, result)
+    _persist_completion(evt, durable_result)
     try:
         process_registry.completion_queue.put(evt)
     except Exception as exc:  # pragma: no cover
