@@ -50,6 +50,11 @@ from tools.delegate_tool_tasks import _coerce_task_schemas, _normalize_task_list
 from tools.delegate_tool_toolsets import (  # noqa: F401
     DELEGATE_BLOCKED_TOOLS, _expand_parent_toolsets, _resolve_child_toolsets, _strip_blocked_tools,
 )
+from tools.delegate_tool_effect_policy import (
+    STAGE_POLICY_EXECUTE, STAGE_POLICY_REVIEW, apply_child_effect_policy, resolve_stage_policy,
+    restrict_child_toolsets, validate_dispatch_effect_policy,
+)
+from tools.delegate_tool_model_lineage import stamp_child_model_lineage
 from tools.delegate_tool_results import (  # noqa: F401
     _apply_summary_budget, _build_child_preserving_parent_tools, _run_child_lifecycle, _summarize_tool_arguments,
 )
@@ -176,6 +181,11 @@ def _build_child_agent(
     routing_cfg: Optional[Dict[str, Any]] = None,
     # Legacy; accepted for wire compat but ignored (capability is depth-derived).
     role: str = "leaf",
+    # Orchestra stage effect policy, resolved from the DISPATCH record before any
+    # child is built. "review" strips effectful capability at this trusted
+    # boundary; the child never receives what it may not use.
+    stage_policy: str = STAGE_POLICY_EXECUTE,
+    dispatch: Optional[Dict[str, Any]] = None,
 ):
     """Build (don't run) a child AIAgent on the main thread. override_* (from delegation config) replace parent
     inheritance so children can run on a different provider:model pair."""
@@ -198,6 +208,10 @@ def _build_child_agent(
     # as auxiliary.review.
     delegation_cfg = _load_config()
     child_toolsets, child_disabled_toolsets = _resolve_child_toolsets(parent_agent, toolsets, effective_role)
+    # BEFORE construction: a review-policy stage does not inherit the parent's
+    # effectful toolsets, however the parent workflow is running.
+    if stage_policy == STAGE_POLICY_REVIEW:
+        child_toolsets, child_disabled_toolsets = restrict_child_toolsets(child_toolsets, child_disabled_toolsets)
     child_prompt = _build_child_system_prompt(
         goal, context, workspace_path=_resolve_workspace_hint(parent_agent), role=effective_role,
         max_spawn_depth=max_spawn, child_depth=child_depth,
@@ -277,6 +291,13 @@ def _build_child_agent(
     if child_pool is not None:
         child._credential_pool = child_pool
 
+    # Runtime-owned effect policy: stamped on the child agent (not a thread) so
+    # the dispatch gate holds across every thread, tool-schema refresh and MCP
+    # registration for the child's whole life.
+    apply_child_effect_policy(child, stage_policy, dispatch)
+    # Runtime's own record of what it was asked to build. The effective model is
+    # read from the live child at result time, never from a caller label.
+    stamp_child_model_lineage(child, requested_model=rt.get("model") or model)
     _attach_child(parent_agent, child)  # interrupt propagation
     # spawn_requested now — the child may queue for seconds when the pool is
     # saturated — then the subagent_start lifecycle hook.
@@ -360,7 +381,7 @@ def _run_single_child(
 def _build_children(
     task_list: List[Dict[str, Any]], task_schemas: List[Optional[Dict[str, Any]]], creds: Dict[str, Any], *,
     top_role: str, max_iterations: int, parent_agent, routing_cfg: Dict[str, Any],
-    live_deleg_id: Optional[str], live_writers: list,
+    live_deleg_id: Optional[str], live_writers: list, dispatch: Optional[Dict[str, Any]] = None,
 ) -> tuple[List[tuple], Optional[str]]:
     """Build every child on the main thread (construction is not thread-safe);
     ``(children, None)`` or ``([], error)`` on an explicit-pin preflight failure."""
@@ -374,6 +395,9 @@ def _build_children(
         "override_acp_args": creds.get("args"),
         "routing_cfg": routing_cfg,
     }
+    # One trusted resolution for the call: derived from the dispatch binding, never
+    # from a child's own output, so a critic cannot relabel itself as an executor.
+    stage_policy = resolve_stage_policy(dispatch)
     children = []
     for i, t in enumerate(task_list):
         _task_schema = task_schemas[i] if i < len(task_schemas) else None
@@ -385,7 +409,8 @@ def _build_children(
                 task_index=i, goal=t["goal"], context=_child_context,
                 toolsets=None,  # always inherit the parent's toolsets
                 model=creds["model"], max_iterations=max_iterations, task_count=len(task_list),
-                parent_agent=parent_agent, role=_normalize_role(t.get("role") or top_role), **overrides,
+                parent_agent=parent_agent, role=_normalize_role(t.get("role") or top_role),
+                stage_policy=stage_policy, dispatch=dispatch, **overrides,
             )
         except ValueError as exc:
             return [], str(exc)
@@ -484,14 +509,21 @@ def delegate_task(
     _announce_batch(parent_agent, len(task_list), live_deleg_id)
     origin = _capture_origin()
 
+    # Dispatch metadata and its effect policy are validated BEFORE any child is
+    # constructed: a review stage that asks for write/deploy capability is
+    # refused here, so the unauthorized grant never reaches a running child.
+    if dispatch is not None and (not isinstance(dispatch, dict) or any(key not in dispatch for key in ("orchestra_stage", "mode", "dispatch_policy"))):
+        return tool_error("delegate_task dispatch metadata is invalid")
+    policy_error = validate_dispatch_effect_policy(dispatch)
+    if policy_error:
+        return tool_error(policy_error)
+
     children, err = _build_children(
         task_list, task_schemas, creds, top_role=top_role, max_iterations=default_max_iter, parent_agent=parent_agent,
-        routing_cfg=routing_cfg, live_deleg_id=live_deleg_id, live_writers=live_writers,
+        routing_cfg=routing_cfg, live_deleg_id=live_deleg_id, live_writers=live_writers, dispatch=dispatch,
     )
     if err:
         return tool_error(err)
-    if dispatch is not None and (not isinstance(dispatch, dict) or any(key not in dispatch for key in ("orchestra_stage", "mode", "dispatch_policy"))):
-        return tool_error("delegate_task dispatch metadata is invalid")
     batch = _Batch(
         task_list, children, parent_agent, creds, context, top_role, max_children,
         live_deleg_id, live_writers, live_paths, *origin, overall_start, dispatch=dispatch,

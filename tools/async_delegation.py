@@ -87,7 +87,10 @@ def _bounded_dispatch_policy(policy: Optional[Dict[str, Any]]) -> Dict[str, Any]
     allowed = policy.get("allowed_tools", [])
     if not isinstance(allowed, list) or any(not isinstance(tool, str) or not tool for tool in allowed):
         raise ValueError("dispatch_policy.allowed_tools must be a list of non-empty strings")
-    result = {key: policy[key] for key in ("mode", "review_only", "read_only") if key in policy}
+    # ``model`` here is the caller's REQUESTED model. It is retained as a claim so
+    # durable evidence can be contrasted with the runtime-derived effective_model
+    # in native_identity; it is never treated as proof of what executed.
+    result = {key: policy[key] for key in ("mode", "review_only", "read_only", "stage_policy", "model") if key in policy}
     if any(not isinstance(value, (str, bool)) for value in result.values()):
         raise ValueError("dispatch_policy mode and review flags must be scalar")
     result["allowed_tools"] = list(dict.fromkeys(allowed))[:64]

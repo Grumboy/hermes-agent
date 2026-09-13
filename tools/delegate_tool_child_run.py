@@ -31,14 +31,30 @@ def _str_or_none(value: Any) -> Optional[str]:
     return value if isinstance(value, str) else None
 
 def _native_child_identity(child: Any, task_index: int) -> Dict[str, Any]:
-    """Runtime-owned child identities persisted with async results."""
-    return {
+    """Runtime-owned child identities and execution evidence persisted with async results.
+
+    Everything here is read from the live child agent the runtime built. None of
+    it is copied from caller metadata, a callback payload or the child's own
+    output, and ``_push_completion_event`` keeps this block out of the child
+    payload it merges model output into -- so a model cannot overwrite its own
+    execution evidence.
+    """
+    from tools.delegate_tool_effect_policy import child_effect_policy
+    from tools.delegate_tool_model_lineage import child_model_lineage
+    effect_policy = child_effect_policy(child) or {}
+    identity = {
         "task_index": task_index,
         "delegation_id": _str_or_none(getattr(child, "_delegation_id", None)),
         "subagent_id": _str_or_none(getattr(child, "_subagent_id", None)),
         "child_session_id": _str_or_none(getattr(child, "session_id", None)),
         "parent_session_id": _str_or_none(getattr(child, "_parent_session_id", None)),
+        # Effect policy actually applied to this child before it ran.
+        "stage_policy": effect_policy.get("stage_policy"),
+        "workflow_mode": effect_policy.get("workflow_mode"),
+        "effective_allowed_tools": sorted(getattr(child, "valid_tool_names", None) or ()),
     }
+    identity.update(child_model_lineage(child))
+    return identity
 
 def _fabricated_entry(idx: int, status: str, error: str, child: Any, duration: float = 0) -> Dict[str, Any]:
     """Result entry for a child that raised, never finished, or was abandoned."""

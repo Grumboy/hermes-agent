@@ -36,6 +36,7 @@ from agent.inline_tool_executors import (
     emit_terminal_post_tool_call,
     tool_hook_ids,
 )
+from tools.delegate_tool_effect_policy import effect_policy_block
 from agent.tool_dispatch_helpers import (
     _NEVER_PARALLEL_TOOLS,
     _is_destructive_command,
@@ -660,6 +661,15 @@ def _dispatch_authorized_once(
             callback()
 
     block_message, block_error_type = scope_block, "tool_scope_block"
+    if block_message is None:
+        # Orchestra stage effect policy: a review-policy child may not take an
+        # effectful action even if a schema refresh, compaction rebuild or a late
+        # MCP registration reintroduced the tool. Agent-scoped (not thread-local),
+        # so it holds on every thread the child uses, and checked here — the last
+        # gate before the one real dispatch.
+        effect_block = effect_policy_block(agent, ref.name)
+        if effect_block is not None:
+            block_message, block_error_type = effect_block, "review_effect_policy_block"
     if block_message is None:
         block_error_type = "plugin_block"
         resolve = lambda: _pre_tool_block(agent, ref)  # noqa: E731
