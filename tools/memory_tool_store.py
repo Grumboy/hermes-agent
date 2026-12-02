@@ -393,11 +393,28 @@ class MemoryStore:
                     if bak.endswith(_BACKUP_FAILED):  # no copy, no delete of possibly glued text
                         return _drift_error(path, bak)
                     extra_fields["drift_backup"] = bak
-            self._set_entries(target, result[0])
             from hermes_constants import mkdir_under_hermes_home
 
             mkdir_under_hermes_home(path.parent)
-            self._write_file(path, result[0])
+            new_entries = result[0]
+            before_raw = ENTRY_DELIMITER.join(before)
+            snapshot = None
+            learning_provenance = getattr(self, "_learning_provenance", None)
+            if target == "user" and learning_provenance:
+                from tools.user_learning_gate import before_mutation
+                snapshot = before_mutation(path, before_raw, learning_provenance,
+                                           learning_provenance.get("classification", "accepted"))
+            try:
+                self._write_file(path, new_entries)
+            except Exception as exc:
+                self._set_entries(target, before)
+                return _error(f"Failed to write memory file {path}: {exc}", "write_failed")
+            if snapshot is not None:
+                from tools.user_learning_gate import audit
+                lp = learning_provenance or {}
+                audit(before_raw, ENTRY_DELIMITER.join(new_entries), lp,
+                      lp.get("classification", "accepted"), snapshot)
+            self._set_entries(target, new_entries)
             return self._success_response(target, result[1], **extra_fields)
 
     def add(self, target: str, content: str) -> dict[str, Any]:

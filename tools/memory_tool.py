@@ -221,7 +221,7 @@ def _background_delete_gate(store, action, operations, target="memory", content=
 
 def memory_tool(action: str | None = None, target: str = "memory", content: str | None = None, old_text: str | None = None,
                 new_text: str | None = None, operations: Optional[list[dict[str, Any]]] = None,
-                store: Optional[MemoryStore] = None) -> str:
+                store: Optional[MemoryStore] = None, _provenance: Optional[dict[str, Any]] = None) -> str:
     """Tool entry point; returns a JSON string. Single op (action + content/old_text)
     or batch (``operations``, atomic against the final budget). ``new_text``
     aliases ``content``."""
@@ -229,7 +229,7 @@ def memory_tool(action: str | None = None, target: str = "memory", content: str 
         return tool_error("Memory is not available. It may be disabled in config or this environment.", success=False)
     token = FAILURE_CLASS.set("other")
     try:
-        outcome, result = _memory_tool(action, target, content, old_text, new_text, operations, store)
+        outcome, result = _memory_tool(action, target, content, old_text, new_text, operations, store, _provenance=_provenance)
         failure_class = "none" if outcome == "success" else FAILURE_CLASS.get()
     finally:
         FAILURE_CLASS.reset(token)
@@ -247,7 +247,7 @@ def _invalid(message: str) -> tuple[str, str]:
     return "rejected", tool_error(message, success=False)
 
 
-def _memory_tool(action, target, content, old_text, new_text, operations, store) -> tuple[str, str]:
+def _memory_tool(action, target, content, old_text, new_text, operations, store, _provenance=None) -> tuple[str, str]:
     """``(outcome, result_json)``: ``rejected`` when refused or held before touching the store."""
     # An omitted optional string can arrive as "" (#90468): let the new_text alias fill it.
     if not content and new_text:
@@ -255,6 +255,27 @@ def _memory_tool(action, target, content, old_text, new_text, operations, store)
     target_error = _memory_target_error(store, target, operations)
     if target_error is not None:
         return "rejected", json.dumps(target_error)
+    store_provenance = _provenance
+    if target == "user":
+        from approval.write_approval import current_origin
+        if current_origin() == "background_review":
+            FAILURE_CLASS.set("gate_refused")
+            return "rejected", json.dumps({"success": False, "done": True, "error":
+                                           "Background review cannot write USER.md; require an explicit foreground operator preference."})
+        if _provenance is not None:
+            from tools.user_learning_gate import evaluate
+            candidate = content if operations is None else "\n".join(_batch_op_line(op) for op in operations or [])
+            raw_existing = list(store.user_entries)
+            decision = evaluate(candidate, _provenance, raw_existing, store.user_char_limit)
+            if decision.get("duplicate"):
+                return "success", json.dumps({"success": True, "done": True, "target": "user", "message": "Entry already exists (no duplicate added)."})
+            if not decision.get("allow"):
+                FAILURE_CLASS.set("gate_refused")
+                return "rejected", json.dumps({"success": False, "staged": bool(decision.get("overflow") or decision.get("reason") == "contradictory or ambiguous replacement"),
+                                               "error": decision.get("reason", "USER.md promotion rejected"),
+                                               "classification": decision.get("classification", "rejected")}, ensure_ascii=False)
+            store_provenance = dict(_provenance, classification=decision.get("classification", "accepted"))
+    store._learning_provenance = store_provenance if target == "user" else None
     if operations:
         if not isinstance(operations, list):
             return _invalid("operations must be a list of {action, content?, old_text?} objects.")

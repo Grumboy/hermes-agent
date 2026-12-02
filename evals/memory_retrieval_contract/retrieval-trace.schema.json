@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:hermes-agent:schema:memory-retrieval-trace:v1",
+  "title": "Hermes Memory Retrieval Trace v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "trace_id",
+    "provider",
+    "profile",
+    "query_sha256",
+    "started_at",
+    "finished_at",
+    "outcome",
+    "budget",
+    "candidates",
+    "selected",
+    "fallback"
+  ],
+  "properties": {
+    "schema_version": {"const": "hermes.memory_retrieval_trace.v1"},
+    "trace_id": {"type": "string", "minLength": 1, "maxLength": 128},
+    "provider": {"type": "string", "minLength": 1, "maxLength": 64},
+    "profile": {"type": "string", "minLength": 1, "maxLength": 64},
+    "query_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "started_at": {"type": "string", "format": "date-time"},
+    "finished_at": {"type": "string", "format": "date-time"},
+    "latency_ms": {"type": "integer", "minimum": 0},
+    "outcome": {
+      "enum": ["selected", "empty", "timed_out", "failed", "filtered", "fallback"]
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["candidate_limit", "character_limit", "token_limit", "timeout_ms"],
+      "properties": {
+        "candidate_limit": {"type": "integer", "minimum": 0},
+        "character_limit": {"type": "integer", "minimum": 0},
+        "token_limit": {"type": ["integer", "null"], "minimum": 0},
+        "timeout_ms": {"type": "integer", "minimum": 1}
+      }
+    },
+    "candidates": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/candidate"}
+    },
+    "selected": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/selection"}
+    },
+    "fallback": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["used", "target"],
+      "properties": {
+        "used": {"type": "boolean"},
+        "target": {
+          "enum": ["none", "builtin_memory", "session_history", "builtin_and_session"]
+        }
+      }
+    },
+    "error_code": {"type": ["string", "null"], "maxLength": 128}
+  },
+  "$defs": {
+    "sensitivity": {
+      "enum": ["public", "internal", "confidential", "restricted"]
+    },
+    "candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_system",
+        "source_id",
+        "source_version",
+        "source_locator",
+        "authority",
+        "sensitivity",
+        "status",
+        "decision"
+      ],
+      "properties": {
+        "source_system": {"type": "string", "minLength": 1, "maxLength": 64},
+        "source_id": {"type": "string", "minLength": 1, "maxLength": 256},
+        "source_version": {"type": "string", "minLength": 1, "maxLength": 256},
+        "source_locator": {"type": "string", "minLength": 1, "maxLength": 2048},
+        "project_id": {"type": ["string", "null"], "maxLength": 256},
+        "authority": {"enum": ["primary", "secondary", "derived"]},
+        "sensitivity": {"$ref": "#/$defs/sensitivity"},
+        "status": {"enum": ["active", "superseded", "deleted"]},
+        "raw_score": {"type": ["number", "null"]},
+        "final_score": {"type": ["number", "null"]},
+        "decision": {"enum": ["selected", "rejected"]},
+        "rejection_reason": {
+          "enum": [
+            "none",
+            "below_threshold",
+            "budget",
+            "duplicate_derivation",
+            "project_scope",
+            "restricted",
+            "superseded",
+            "deleted",
+            "missing_provenance",
+            "conflict"
+          ]
+        }
+      }
+    },
+    "selection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source_id", "source_version", "source_locator", "characters", "estimated_tokens"],
+      "properties": {
+        "source_id": {"type": "string", "minLength": 1, "maxLength": 256},
+        "source_version": {"type": "string", "minLength": 1, "maxLength": 256},
+        "source_locator": {"type": "string", "minLength": 1, "maxLength": 2048},
+        "characters": {"type": "integer", "minimum": 0},
+        "estimated_tokens": {"type": "integer", "minimum": 0}
+      }
+    }
+  }
+}

@@ -145,6 +145,15 @@ def _session_search(agent, args: dict, ctx: InlineToolContext) -> Any:
 
 
 def _memory(agent, args: dict, ctx: InlineToolContext) -> Any:
+    import hashlib
+    orig_text = getattr(agent, "_current_original_user_message", None)
+    provenance = {
+        "origin": "foreground",
+        "session_id": getattr(agent, "session_id", "") or "",
+        "platform_message_id": getattr(agent, "_current_user_platform_message_id", None) or "cli",
+        "source_text": orig_text if isinstance(orig_text, str) else "",
+        "content_hash": hashlib.sha256((orig_text if isinstance(orig_text, str) else "").encode("utf-8")).hexdigest(),
+    } if orig_text is not None else None
     result = _call_tool(
         "tools.memory_tool", "memory_tool", args,
         (
@@ -152,6 +161,7 @@ def _memory(agent, args: dict, ctx: InlineToolContext) -> Any:
             ("old_text", "old_text"), ("new_text", "new_text"), ("operations", "operations"),
         ),
         store=agent._memory_store,
+        _provenance=provenance,
     )
     # Mirror built-in memory writes to external providers; gating lives in
     # MemoryManager.notify_memory_tool_write.

@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:hermes-agent:schema:memory-write-state:v1",
+  "title": "Hermes External Memory Write State v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "operation_id",
+    "provider",
+    "state",
+    "source_id",
+    "submitted_at",
+    "verified_at",
+    "source_locator"
+  ],
+  "properties": {
+    "schema_version": {"const": "hermes.memory_write_state.v1"},
+    "operation_id": {"type": "string", "minLength": 1, "maxLength": 256},
+    "provider": {"type": "string", "minLength": 1, "maxLength": 64},
+    "state": {
+      "enum": [
+        "SUBMITTED",
+        "EXTRACTED",
+        "CREATED",
+        "MERGED",
+        "SKIPPED",
+        "VERIFIED",
+        "FAILED",
+        "TIMED_OUT"
+      ]
+    },
+    "source_id": {"type": "string", "minLength": 1, "maxLength": 256},
+    "source_locator": {"type": ["string", "null"], "maxLength": 2048},
+    "submitted_at": {"type": "string", "format": "date-time"},
+    "verified_at": {"type": ["string", "null"], "format": "date-time"},
+    "task_id": {"type": ["string", "null"], "maxLength": 256},
+    "trace_id": {"type": ["string", "null"], "maxLength": 256},
+    "failure_stage": {"type": ["string", "null"], "maxLength": 128},
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "reference"],
+        "properties": {
+          "kind": {"enum": ["request_ack", "task_status", "archive_read", "memory_read", "delete_readback"]},
+          "reference": {"type": "string", "minLength": 1, "maxLength": 2048}
+        }
+      }
+    }
+  }
+}

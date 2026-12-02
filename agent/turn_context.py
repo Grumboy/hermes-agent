@@ -765,6 +765,8 @@ def _stage_turn_user_message(
     # recovery dedups via ``has_platform_message_id`` against this row.
     if persist_user_platform_id is not None:
         user_msg["platform_message_id"] = persist_user_platform_id
+    agent._current_original_user_message = user_message
+    agent._current_user_platform_message_id = user_msg.get("platform_message_id") or ""
     return user_msg, pending_cli_message
 
 

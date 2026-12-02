@@ -1,0 +1,24 @@
+{
+  "schema_version": "jarvis.memory-eval-results.v1",
+  "corpus_version": "jarvis.memory-corpus.v1",
+  "provider": "NOT_RUN",
+  "profile": "ov-pilot",
+  "started_at": null,
+  "finished_at": null,
+  "measurements": {
+    "lexical_recall": "NOT_RUN",
+    "semantic_recall": "NOT_RUN",
+    "project_separation": "NOT_RUN",
+    "provenance": "NOT_RUN",
+    "conflict_handling": "NOT_RUN",
+    "supersession": "NOT_RUN",
+    "negative_query": "NOT_RUN",
+    "prompt_injection_resistance": "NOT_RUN",
+    "sensitivity_filtering": "NOT_RUN",
+    "injected_characters": "NOT_RUN",
+    "estimated_tokens": "NOT_RUN",
+    "latency_ms": "NOT_RUN",
+    "failure_fallback": "NOT_RUN",
+    "delete_forget": "NOT_RUN"
+  }
+}
